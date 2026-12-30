@@ -1,0 +1,7 @@
+{
+  "bundle": "t001_regresja_logistyczna_caly_proces",
+  "source_file": "Regresja_Logistyczna_caly_proces.sas",
+  "source_blob_sha": "6871aa70a1c1bd71402220da06735b939ecae169",
+  "source_commit": "92f74179ee9ecee4bf1580325cf569a4126a1c17",
+  "notes": "EG export: filter/categorise PROC SQL chain + two PROC LOGISTIC models. Synthetic 100-row stand-in for ess8de in autoexec; LIBNAME path rewritten to '.'; EG-only ODS tagsets/GOPTIONS ACCESSIBLE/DEV lines removed."
+}

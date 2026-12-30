@@ -1,0 +1,751 @@
+1          /* cap input rows for the captured run */
+2          options obs=100;
+NOTE: Option OBS changed to 100.
+3          %let _SASSERVERNAME=local;
+4
+5          /* stand-in for the ESS8DE.sas7bdat survey extract: 100 synthetic rows with the same variable names */
+6          libname TMP00001 ".";
+NOTE: Libref TMP00001 was successfully assigned as follows:
+      Engine:        PARQUET
+      Physical Name: /tmp/work/r_f7299d87a4f94c9faeda5f44501b1291
+7          data TMP00001.ess8de;
+8            input dvrcdeva agea anctry1 hhmmb rlgatnd sclmeet rlgdgr nwspol eduyrs hlthhmp stflife edctn jbspv uemp3m chldhhe emplrel bennent icwhct imptrad pplfair imprich impfree hincfel region :$3. lnghom1 :$3.;
+9            datalines;
+110        ;
+111        run;
+
+NOTE: The data set TMP00001.ESS8DE has 100 observations and 25 variables.
+NOTE: DATA statement used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+112        /* ----------------------------------------
+113        Kod wyeksportowany z SAS Enterprise Guide
+114        DATA: niedziela, 26 maja 2019     GODZINA: 23:38:07
+115        PROJEKT: Regresja_Logistyczna_2
+116        ŚCIEŻKA PROJEKTU: D:\Michal\Dokumenty\STUDIA - SGH\II\Regresja logistyczna\Projekt\Regresja_Logistyczna_2.egp
+117        ---------------------------------------- */
+118
+119        /* Conditionally delete set of tables or views, if they exists          */
+120        /* If the member does not exist, then no action is performed   */
+121        %macro _eg_conditional_dropds /parmbuff;
+122
+123           	%local num;
+124           	%local stepneeded;
+125           	%local stepstarted;
+126           	%local dsname;
+127        	%local name;
+128
+129           	%let num=1;
+130        	/* flags to determine whether a PROC SQL step is needed */
+131        	/* or even started yet                                  */
+132        	%let stepneeded=0;
+133        	%let stepstarted=0;
+134           	%let dsname= %qscan(&syspbuff,&num,',()');
+135        	%do %while(&dsname ne);
+136        		%let name = %sysfunc(left(&dsname));
+137        		%if %qsysfunc(exist(&name)) %then %do;
+138        			%let stepneeded=1;
+139        			%if (&stepstarted eq 0) %then %do;
+140        				proc sql;
+141        				%let stepstarted=1;
+142
+143        			%end;
+144        				drop table &name;
+145        		%end;
+146
+147        		%if %sysfunc(exist(&name,view)) %then %do;
+148        			%let stepneeded=1;
+149        			%if (&stepstarted eq 0) %then %do;
+150        				proc sql;
+151        				%let stepstarted=1;
+152        			%end;
+153        				drop view &name;
+154        		%end;
+155        		%let num=%eval(&num+1);
+156              	%let dsname=%qscan(&syspbuff,&num,',()');
+157        	%end;
+158        	%if &stepstarted %then %do;
+159        		quit;
+160        	%end;
+161        %mend _eg_conditional_dropds;
+162
+163
+164        /* ---------------------------------- */
+165        /* MACRO: enterpriseguide             */
+166        /* PURPOSE: define a macro variable   */
+167        /*   that contains the file system    */
+168        /*   path of the WORK library on the  */
+169        /*   server.  Note that different     */
+170        /*   logic is needed depending on the */
+171        /*   server type.                     */
+172        /* ---------------------------------- */
+173        %macro enterpriseguide;
+174        %global sasworklocation;
+175        %local tempdsn unique_dsn path;
+176
+177        %if &sysscp=OS %then %do; /* MVS Server */
+178        	%if %sysfunc(getoption(filesystem))=MVS %then %do;
+179                /* By default, physical file name will be considered a classic MVS data set. */
+180        	    /* Construct dsn that will be unique for each concurrent session under a particular account: */
+181        		filename egtemp '&egtemp' disp=(new,delete); /* create a temporary data set */
+182         		%let tempdsn=%sysfunc(pathname(egtemp)); /* get dsn */
+183        		filename egtemp clear; /* get rid of data set - we only wanted its name */
+184        		%let unique_dsn=".EGTEMP.%substr(&tempdsn, 1, 16).PDSE";
+185        		filename egtmpdir &unique_dsn
+186        			disp=(new,delete,delete) space=(cyl,(5,5,50))
+187        			dsorg=po dsntype=library recfm=vb
+188        			lrecl=8000 blksize=8004 ;
+189        		options fileext=ignore ;
+190        	%end;
+191         	%else %do;
+192                /*
+193        		By default, physical file name will be considered an HFS
+194        		(hierarchical file system) file.
+195        		*/
+196        		%if "%sysfunc(getoption(filetempdir))"="" %then %do;
+197        			filename egtmpdir '/tmp';
+198        		%end;
+199        		%else %do;
+200        			filename egtmpdir "%sysfunc(getoption(filetempdir))";
+201        		%end;
+202        	%end;
+203        	%let path=%sysfunc(pathname(egtmpdir));
+204            %let sasworklocation=%sysfunc(quote(&path));
+205        %end; /* MVS Server */
+206        %else %do;
+207        	%let sasworklocation = "%sysfunc(getoption(work))/";
+208        %end;
+209        %if &sysscp=VMS_AXP %then %do; /* Alpha VMS server */
+210        	%let sasworklocation = "%sysfunc(getoption(work))";
+211        %end;
+212        %if &sysscp=CMS %then %do;
+213        	%let path = %sysfunc(getoption(work));
+214        	%let sasworklocation = "%substr(&path, %index(&path,%str( )))";
+215        %end;
+216        %mend enterpriseguide;
+217
+218        %enterpriseguide
+219
+220
+221        /* save the current settings of XPIXELS and YPIXELS */
+222        /* so that they can be restored later               */
+223        %macro _sas_pushchartsize(new_xsize, new_ysize);
+224        	%global _savedxpixels _savedypixels;
+225        	options nonotes;
+226        	proc sql noprint;
+227        	select setting into :_savedxpixels
+228        	from sashelp.vgopt
+229        	where optname eq "XPIXELS";
+230        	select setting into :_savedypixels
+231        	from sashelp.vgopt
+232        	where optname eq "YPIXELS";
+233        	quit;
+234        	options notes;
+235        	GOPTIONS XPIXELS=&new_xsize YPIXELS=&new_ysize;
+236        %mend _sas_pushchartsize;
+237
+238        /* restore the previous values for XPIXELS and YPIXELS */
+239        %macro _sas_popchartsize;
+240        	%if %symexist(_savedxpixels) %then %do;
+241        		GOPTIONS XPIXELS=&_savedxpixels YPIXELS=&_savedypixels;
+242        		%symdel _savedxpixels / nowarn;
+243        		%symdel _savedypixels / nowarn;
+244        	%end;
+245        %mend _sas_popchartsize;
+246
+247
+248        ODS PROCTITLE;
+249        GOPTIONS XPIXELS=0 YPIXELS=0;
+NOTE: GOPTIONS XPIXELS=0.
+NOTE: GOPTIONS YPIXELS=0.
+250        FILENAME EGSRX TEMP;
+251
+252        /*   POCZĄTEK WĘZŁA: Filtruj i sortuj   */
+253        LIBNAME TMP00001 ".";
+NOTE: Libref TMP00001 was successfully assigned as follows:
+      Engine:        PARQUET
+      Physical Name: /tmp/work/r_f7299d87a4f94c9faeda5f44501b1291
+254
+255
+256
+257        %_eg_conditional_dropds(WORK.FILTER_FOR_ESS8DE_SAS7BDAT_0000);
+258
+259        PROC SQL;
+260           CREATE TABLE WORK.FILTER_FOR_ESS8DE_SAS7BDAT_0000 AS
+261           SELECT t1.dvrcdeva,
+262                  t1.agea,
+263                  t1.anctry1,
+264                  t1.hhmmb,
+265                  t1.rlgatnd,
+266                  t1.sclmeet,
+267                  t1.rlgdgr,
+268                  t1.nwspol,
+269                  t1.eduyrs,
+270                  t1.hlthhmp,
+271                  t1.stflife,
+272                  t1.edctn,
+273                  t1.jbspv,
+274                  t1.uemp3m,
+275                  t1.chldhhe,
+276                  t1.emplrel,
+277                  t1.bennent,
+278                  t1.icwhct,
+279                  t1.imptrad,
+280                  t1.pplfair,
+281                  t1.imprich,
+282                  t1.impfree,
+283                  t1.hincfel,
+284                  t1.region,
+285                  t1.lnghom1
+286              FROM TMP00001.ess8de t1
+287              WHERE t1.dvrcdeva NOT = 7;
+NOTE: Table WORK.FILTER_FOR_ESS8DE_SAS7BDAT_0000 created, with 100 rows and 25 columns.
+288        QUIT;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.03 seconds
+      cpu time            0.03 seconds
+      
+
+289
+290
+291
+292        %LET _CLIENTTASKLABEL=;
+293        %LET _CLIENTPROCESSFLOWNAME=;
+294        %LET _CLIENTPROJECTPATH=;
+295        %LET _CLIENTPROJECTPATHHOST=;
+296        %LET _CLIENTPROJECTNAME=;
+297
+298
+299        /*   POCZĄTEK WĘZŁA: Kategoryzacja   */
+300        %LET SYSLAST=WORK.FILTER_FOR_ESS8DE_SAS7BDAT_0000;
+301        %LET _CLIENTTASKLABEL='Kategoryzacja';
+302        %LET _CLIENTPROCESSFLOWNAME='Przebieg procesu';
+303        %LET _CLIENTPROJECTPATH='D:\Michal\Dokumenty\STUDIA - SGH\II\Regresja logistyczna\Projekt\Regresja_Logistyczna_2.egp';
+304        %LET _CLIENTPROJECTPATHHOST='DESKTOP-2DBNNOD';
+305        %LET _CLIENTPROJECTNAME='Regresja_Logistyczna_2.egp';
+306        %LET _SASPROGRAMFILE='';
+307        %LET _SASPROGRAMFILEHOST='';
+308
+309        PROC SQL;
+310        	CREATE TABLE WORK.SORTED_AND_CATEGORIZED AS
+311        		SELECT t1.dvrcdeva,
+312                  t1.agea,
+313                  t1.anctry1,
+314                  t1.hhmmb,
+315        		  t1.Imptrad,
+316        		  t1.Nwspol,
+317                  t1.rlgatnd,
+318                  t1.sclmeet,
+319                  t1.rlgdgr,
+320                  t1.eduyrs,
+321                  t1.hlthhmp,
+322                  t1.stflife,
+323                  t1.edctn,
+324                  t1.jbspv,
+325                  t1.uemp3m,
+326                  t1.chldhhe,
+327                  t1.emplrel,
+328                  t1.bennent,
+329                  t1.icwhct,
+330                  t1.pplfair,
+331                  t1.imprich,
+332                  t1.impfree,
+333                  t1.hincfel,
+334                  t1.region,
+335                  t1.lnghom1
+336        	FROM WORK.FILTER_FOR_ESS8DE_SAS7BDAT_0000 as T1
+337        ;
+338        proc sql;
+NOTE: Table WORK.SORTED_AND_CATEGORIZED created, with 100 rows and 25 columns.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.05 seconds
+      cpu time            0.05 seconds
+      
+
+339        CREATE VIEW WORK.SORTTempTableCategorized1 AS
+340        select *, case when 0<= agea <= 45 then "young"
+341        			   when 46<= agea <= 66 then "middle"
+342        			   else "old" end as ageacat
+343        	from WORK.SORTED_AND_CATEGORIZED;
+NOTE: View WORK.SORTTempTableCategorized1 created.
+344        ;
+345        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+346        CREATE VIEW WORK.SORTTempTableCategorized2 AS
+347        select *, case when lnghom1 = 'GER' then "GER"
+348        			   else "OTH" end as lnghom1cat
+349        	from WORK.SORTTempTableCategorized1;
+NOTE: View WORK.SORTTempTableCategorized2 created.
+350        ;
+351        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+352        CREATE VIEW WORK.SORTTempTableCategorized3 AS
+353        select *, case when region = 'DE4' or
+354        					region = 'DE3' or
+355        					region = 'DE8' or
+356        					region = 'DE3' or
+357        					region = 'DED' or
+358        					region = 'DEE' or
+359        					region = 'DEG' then "NRD"
+360        			   else "RFN" end as regioncat
+361        	from WORK.SORTTempTableCategorized2;
+NOTE: View WORK.SORTTempTableCategorized3 created.
+362        ;
+363        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+364        CREATE VIEW WORK.SORTTempTableCategorized4 AS
+365        select *, case when anctry1 = 11070 or
+366        					anctry1 = 11077 or
+367        					anctry1 = 11078 or
+368        					anctry1 = 11079 then "GER"
+369        			   else "OTH" end as anctry1cat
+370        	from WORK.SORTTempTableCategorized3;
+NOTE: View WORK.SORTTempTableCategorized4 created.
+371        ;
+372        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+373        CREATE VIEW WORK.SORTTempTableCategorized5 AS
+374        select *, CASE when 1 <= hhmmb <= 3 then 'low'
+375        			   else 'high' end as hhmmbcat
+376        	from WORK.SORTTempTableCategorized4
+377        	where hhmmb le 6 ;
+NOTE: View WORK.SORTTempTableCategorized5 created.
+378        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+379        CREATE VIEW WORK.SORTTempTableCategorized6 AS
+380        select *
+381        from WORK.SORTTempTableCategorized5
+382        where Rlgatnd lt 77 ;
+NOTE: View WORK.SORTTempTableCategorized6 created.
+383        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+384        CREATE VIEW WORK.SORTTempTableCategorized7 AS
+385        select *, case when 0 < eduyrs <= 10 then "basic"
+386        			   when 10 < eduyrs <= 18 then "medium"
+387        			   else "higher" end as eduyrscat
+388        	from WORK.SORTTempTableCategorized6
+389            where eduyrs ne 99 and eduyrs ne 88;
+NOTE: View WORK.SORTTempTableCategorized7 created.
+390        ;
+391        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+392        CREATE VIEW WORK.SORTTempTableCategorized8 AS
+393        select *
+394        	from WORK.SORTTempTableCategorized7
+395        	where Hlthhmp NE 7;
+NOTE: View WORK.SORTTempTableCategorized8 created.
+396        ;
+397        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+398        CREATE VIEW WORK.SORTTempTableCategorized9 AS
+399        select *, case when 0 < stflife <= 6 then "no"
+400        			   else "yes" end as stflifecat
+401        	from WORK.SORTTempTableCategorized8
+402        	where stflife NE 77	 and stflife NE 88;
+NOTE: View WORK.SORTTempTableCategorized9 created.
+403        ;
+404        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+405        CREATE VIEW WORK.SORTTempTableCategorized10 AS
+406        select *, case when Jbspv = 1 then 1
+407        			   else 2 end as Jbspvcat
+408        	from WORK.SORTTempTableCategorized9
+409        	where Jbspv NE 7 and Jbspv NE 8
+410        ;
+NOTE: View WORK.SORTTempTableCategorized10 created.
+411        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+412        CREATE VIEW WORK.SORTTempTableCategorized11 AS
+413        select * from WORK.SORTTempTableCategorized10
+414        where Uemp3m NE 7 and Uemp3m NE 8
+415        ;
+NOTE: View WORK.SORTTempTableCategorized11 created.
+416        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+417        CREATE VIEW WORK.SORTTempTableCategorized12 AS
+418        select * from WORK.SORTTempTableCategorized11
+419        where chldhhe NE 8
+420        ;
+NOTE: View WORK.SORTTempTableCategorized12 created.
+421        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+422        CREATE VIEW WORK.SORTTempTableCategorized13 AS
+423        select *, case when 0 < Bennent <= 2 then "Extreme"
+424        		       when Bennent = 5 then "Extreme"
+425        			   else "Middle" end as Bennentcat
+426        from WORK.SORTTempTableCategorized12
+427        where Bennent NE 8 and Bennent NE 7
+428        ;
+NOTE: View WORK.SORTTempTableCategorized13 created.
+429        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+430        CREATE VIEW WORK.SORTTempTableCategorized14 AS
+431        select *, case when Emplrel = 6 then "Not_applicable"
+432        	when Emplrel = 1 then "Position"
+433        	else "Business" end as Emplrelcat
+434        from WORK.SORTTempTableCategorized13
+435        where Emplrel NE 8 and Emplrel NE 7
+436        ;
+NOTE: View WORK.SORTTempTableCategorized14 created.
+437        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+438        CREATE VIEW WORK.SORTTempTableCategorized15 AS
+439        select *,case when Icwhct = 2 then 'no answer'
+440        		else 'answer' end as Icwhctcat
+441        from WORK.SORTTempTableCategorized14
+442        ;
+NOTE: View WORK.SORTTempTableCategorized15 created.
+443        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+444        CREATE VIEW WORK.SORTTempTableCategorized16 AS
+445        select *,case when 1 <= Sclmeet <= 2 then 'low'
+446        		when 3 <= Sclmeet <= 5 then "medium"
+447        else 'high' end as Sclmeetcat
+448        from WORK.SORTTempTableCategorized15
+449        where Sclmeet ne 77;
+NOTE: View WORK.SORTTempTableCategorized16 created.
+450        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+451        CREATE VIEW WORK.SORTTempTableCategorized17 AS
+452        select *,case when Rlgdgr = 0 then 'no'
+453        		when 1 <= Rlgdgr <= 5 then "medium"
+454        else 'high' end as Rlgdgrcat
+455        from WORK.SORTTempTableCategorized16
+456        where Rlgdgr ne 77 and Rlgdgr ne 88;
+NOTE: View WORK.SORTTempTableCategorized17 created.
+457        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+458        CREATE VIEW WORK.SORTTempTableCategorized18 AS
+459        select *,case when 0 <= Pplfair <= 2 then 'cagey'
+460        else 'trustful' end as Pplfaircat
+461        from WORK.SORTTempTableCategorized17
+462        where Pplfair ne 88;
+NOTE: View WORK.SORTTempTableCategorized18 created.
+463        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+464        CREATE VIEW WORK.SORTTempTableCategorized19 AS
+465        select *,case when 0 <= Imprich <= 3 then 'yes'
+466        else 'no' end as Imprichcat
+467        from WORK.SORTTempTableCategorized18
+468        where Imprich ne 7 and Imprich ne 8;
+NOTE: View WORK.SORTTempTableCategorized19 created.
+469        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+470        CREATE VIEW WORK.SORTTempTableCategorized20 AS
+471        select *,case when Impfree = 1 then 'high'
+472        when 2 <= Impfree <= 4 then 'medium'
+473        else 'low' end as Impfreecat
+474        from WORK.SORTTempTableCategorized19
+475        where Impfree ne 7 and Impfree ne 8 and Impfree ne 6;
+NOTE: View WORK.SORTTempTableCategorized20 created.
+476        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+477        CREATE VIEW WORK.SORTTempTableCategorized21 AS
+478        select *,case when 0 <= Nwspol <= 30 then 'rarely'
+479        when 31 <= Nwspol <= 60 then 'medium'
+480        else 'often' end as Nwspolcat
+481        from WORK.SORTTempTableCategorized20;
+NOTE: View WORK.SORTTempTableCategorized21 created.
+482        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+483        CREATE VIEW WORK.SORTTempTableCategorized22 AS
+484        select * from WORK.SORTTempTableCategorized21
+485        where Imptrad LT 7;
+NOTE: View WORK.SORTTempTableCategorized22 created.
+486        proc sql;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+NOTE: ODS Graphics is ON (format=SVG).
+487        CREATE TABLE WORK.FINALSortedAndCategorizedTable AS
+488        select *, case when 1 <= Hincfel <= 2 then 'yes'
+489        else 'no' end as  Hincfelcat
+490        from WORK.SORTTempTableCategorized22
+491        where Hincfel ne 8 and Hincfel ne 7;
+NOTE: Table WORK.FINALSORTEDANDCATEGORIZEDTABLE created, with 81 rows and 43 columns.
+492
+493        %LET _CLIENTTASKLABEL=;
+494        %LET _CLIENTPROCESSFLOWNAME=;
+495        %LET _CLIENTPROJECTPATH=;
+496        %LET _CLIENTPROJECTPATHHOST=;
+497        %LET _CLIENTPROJECTNAME=;
+498        %LET _SASPROGRAMFILE=;
+499        %LET _SASPROGRAMFILEHOST=;
+500
+501
+502        /*   POCZĄTEK WĘZŁA: enviroment_filtered   */
+503
+504        /* -------------------------------------------------------------------
+505           Kod wygenerowany przez zadanie SAS-a
+506
+507           Wygenerowany dnia: niedziela, 26 maja 2019 o godz. 23:37:41
+508           Przez zadanie: enviroment_filtered
+509
+510           Dane wejściowe: Local:WORK.FINALSORTEDANDCATEGORIZEDTABLE
+511           Serwer:  Local
+512           ------------------------------------------------------------------- */
+513        ODS GRAPHICS ON;
+514
+515        %_eg_conditional_dropds(WORK.SORTTempTableSorted);
+516        /* -------------------------------------------------------------------
+517           Sortowanie zbioru Local:WORK.FINALSORTEDANDCATEGORIZEDTABLE
+518           ------------------------------------------------------------------- */
+519
+520        PROC SQL;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           1.20 seconds
+      cpu time            1.18 seconds
+      
+
+521        	CREATE VIEW WORK.SORTTempTableSorted AS
+522        		SELECT T.dvrcdeva, T.imptrad, T.rlgatnd, T.hlthhmp, T.chldhhe, T.lnghom1cat, T.regioncat, T.anctry1cat, T.eduyrscat, T.Emplrelcat, T.Rlgdgrcat
+523        	FROM WORK.FINALSORTEDANDCATEGORIZEDTABLE as T
+524        ;
+NOTE: View WORK.SORTTempTableSorted created.
+525        QUIT;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+526        TITLE;
+527        TITLE1 "Rezultaty regresji logistycznej";
+528        FOOTNOTE;
+529        FOOTNOTE1 "Wygenerowane przez System SAS (&_SASSERVERNAME, &SYSSCPL) dnia %TRIM(%QSYSFUNC(DATE(), NLDATE20.)) o godz. %TRIM(%SYSFUNC(TIME(), NLTIMAP20.))";
+530        PROC LOGISTIC DATA=WORK.SORTTempTableSorted
+531        		PLOTS(ONLY)=ALL
+532        	;
+533        	CLASS imptrad 	(PARAM=EFFECT) rlgatnd 	(PARAM=EFFECT) hlthhmp 	(PARAM=EFFECT) chldhhe 	(PARAM=EFFECT) lnghom1cat 	(PARAM=EFFECT) regioncat 	(PARAM=EFFECT) anctry1cat 	(PARAM=EFFECT) eduyrscat 	(PARAM=EFFECT) Emplrelcat 	(PARAM=EFFECT)
+534        	  Rlgdgrcat 	(PARAM=REF);
+535        	MODEL dvrcdeva (Event = '1')=imptrad rlgatnd hlthhmp chldhhe lnghom1cat regioncat anctry1cat eduyrscat Emplrelcat Rlgdgrcat		/
+536        		SELECTION=STEPWISE
+537        		SLE=0.05
+538        		SLS=0.05
+539        		INCLUDE=0
+540        		INFLUENCE
+541        		LACKFIT
+542        		AGGREGATE SCALE=NONE
+543        		RSQUARE
+544        		CTABLE
+545        		LINK=LOGIT
+546        		CLPARM=WALD
+547        		CLODDS=WALD
+548        		ALPHA=0.05
+549        	;
+550        RUN;
+NOTE: PROC LOGISTIC is modeling the probability that dvrcdeva=1.
+NOTE: Convergence criterion (GCONV=1E-8) satisfied in Step 0.
+NOTE: Convergence criterion (GCONV=1E-8) satisfied in Step 1.
+NOTE: Convergence criterion (GCONV=1E-8) satisfied in Step 2.
+NOTE: Convergence criterion (GCONV=1E-8) satisfied in Step 3.
+NOTE: There were 81 observations read from the data set WORK.SORTTEMPTABLESORTED.
+NOTE: PROCEDURE LOGISTIC used (Total process time):
+      real time           0.56 seconds
+      cpu time            0.56 seconds
+      
+
+551        QUIT;
+552
+553        /* -------------------------------------------------------------------
+554           Koniec kodu zadania
+555           ------------------------------------------------------------------- */
+556        RUN; QUIT;
+557        %_eg_conditional_dropds(WORK.SORTTempTableSorted);
+NOTE: View WORK.SORTTEMPTABLESORTED has been dropped.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+558        TITLE; FOOTNOTE;
+559        ODS GRAPHICS OFF;
+NOTE: ODS Graphics is OFF.
+560
+561
+562        %LET _CLIENTTASKLABEL=;
+563        %LET _CLIENTPROCESSFLOWNAME=;
+564        %LET _CLIENTPROJECTPATH=;
+565        %LET _CLIENTPROJECTPATHHOST=;
+566        %LET _CLIENTPROJECTNAME=;
+567
+568
+569        /*   POCZĄTEK WĘZŁA: opinions_filtered   */
+570
+571        /* -------------------------------------------------------------------
+572           Kod wygenerowany przez zadanie SAS-a
+573
+574           Wygenerowany dnia: niedziela, 26 maja 2019 o godz. 23:37:41
+575           Przez zadanie: opinions_filtered
+576
+577           Dane wejściowe: Local:WORK.FINALSORTEDANDCATEGORIZEDTABLE
+578           Serwer:  Local
+579           ------------------------------------------------------------------- */
+580        ODS GRAPHICS ON;
+NOTE: ODS Graphics is ON (format=SVG).
+581
+582        %_eg_conditional_dropds(WORK.SORTTempTableSorted);
+583        /* -------------------------------------------------------------------
+584           Sortowanie zbioru Local:WORK.FINALSORTEDANDCATEGORIZEDTABLE
+585           ------------------------------------------------------------------- */
+586
+587        PROC SQL;
+588        	CREATE VIEW WORK.SORTTempTableSorted AS
+589        		SELECT T.dvrcdeva, T.rlgatnd, T.chldhhe, T.hhmmbcat, T.eduyrscat, T.stflifecat, T.Jbspvcat, T.Bennentcat, T.Emplrelcat, T.Icwhctcat, T.Sclmeetcat, T.Rlgdgrcat, T.Pplfaircat, T.Imprichcat, T.Impfreecat, T.Nwspolcat
+590        	FROM WORK.FINALSORTEDANDCATEGORIZEDTABLE as T
+591        ;
+NOTE: View WORK.SORTTempTableSorted created.
+592        QUIT;
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+593        TITLE;
+594        TITLE1 "opinions_filtered";
+595        FOOTNOTE;
+596        FOOTNOTE1 "Wygenerowane przez System SAS (&_SASSERVERNAME, &SYSSCPL) dnia %TRIM(%QSYSFUNC(DATE(), NLDATE20.)) o godz. %TRIM(%SYSFUNC(TIME(), NLTIMAP20.))";
+597        PROC LOGISTIC DATA=WORK.SORTTempTableSorted
+598        		PLOTS(ONLY)=ALL
+599        	;
+600        	CLASS rlgatnd 	(PARAM=REF) chldhhe 	(PARAM=REF) hhmmbcat 	(PARAM=REF) eduyrscat 	(PARAM=REF) stflifecat 	(PARAM=REF) Jbspvcat 	(PARAM=REF) Bennentcat 	(PARAM=REF) Emplrelcat 	(PARAM=REF) Icwhctcat 	(PARAM=REF) Sclmeetcat 	(PARAM=REF)
+601        	  Rlgdgrcat 	(PARAM=REF) Pplfaircat 	(PARAM=REF) Imprichcat 	(PARAM=REF) Impfreecat 	(PARAM=REF) Nwspolcat 	(PARAM=REF);
+602        	MODEL dvrcdeva (Event = '1')=rlgatnd chldhhe hhmmbcat eduyrscat stflifecat Jbspvcat Bennentcat Emplrelcat Icwhctcat Sclmeetcat Rlgdgrcat Pplfaircat Imprichcat Impfreecat Nwspolcat		/
+603        		SELECTION=FORWARD
+604        		SLE=0.05
+605        		INCLUDE=0
+606        		INFLUENCE
+607        		LACKFIT
+608        		AGGREGATE SCALE=NONE
+609        		RSQUARE
+610        		CTABLE
+611        		LINK=LOGIT
+612        		CLPARM=WALD
+613        		CLODDS=WALD
+614        		ALPHA=0.05
+615        	;
+616        RUN;
+NOTE: PROC LOGISTIC is modeling the probability that dvrcdeva=1.
+NOTE: Convergence criterion (GCONV=1E-8) satisfied in Step 0.
+NOTE: Convergence criterion (GCONV=1E-8) satisfied in Step 1.
+NOTE: Convergence criterion (GCONV=1E-8) satisfied in Step 2.
+NOTE: Convergence criterion (GCONV=1E-8) satisfied in Step 3.
+NOTE: There were 81 observations read from the data set WORK.SORTTEMPTABLESORTED.
+NOTE: PROCEDURE LOGISTIC used (Total process time):
+      real time           0.53 seconds
+      cpu time            0.54 seconds
+      
+
+617        QUIT;
+618
+619        /* -------------------------------------------------------------------
+620           Koniec kodu zadania
+621           ------------------------------------------------------------------- */
+622        RUN; QUIT;
+623        %_eg_conditional_dropds(WORK.SORTTempTableSorted);
+NOTE: View WORK.SORTTEMPTABLESORTED has been dropped.
+NOTE: PROCEDURE SQL used (Total process time):
+      real time           0.00 seconds
+      cpu time            0.00 seconds
+      
+
+624        TITLE; FOOTNOTE;
+625        ODS GRAPHICS OFF;
+NOTE: ODS Graphics is OFF.
+626
+627
+628        %LET _CLIENTTASKLABEL=;
+629        %LET _CLIENTPROCESSFLOWNAME=;
+630        %LET _CLIENTPROJECTPATH=;
+631        %LET _CLIENTPROJECTPATHHOST=;
+632        %LET _CLIENTPROJECTNAME=;
+633
+634        ;*';*";*/;quit;run;
+635        ODS _ALL_ CLOSE;
