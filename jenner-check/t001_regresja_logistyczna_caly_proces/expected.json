@@ -1,0 +1,20 @@
+{
+  "_captured_at": "2026-12-30T08:50:00Z",
+  "_captured_run_id": "r_f7299d87a4f94c9faeda5f44501b1291",
+  "status": "ok",
+  "exit_code": 0,
+  "log_contains": [
+    "NOTE: View WORK.SORTTempTableSorted created.",
+    "NOTE: PROC LOGISTIC is modeling the probability that dvrcdeva=1.",
+    "NOTE: Convergence criterion (GCONV=1E-8) satisfied in Step 3.",
+    "NOTE: There were 81 observations read from the data set WORK.SORTTEMPTABLESORTED."
+  ],
+  "log_does_not_contain": [
+    "ERROR:",
+    "[JENNER-ERROR"
+  ],
+  "diagnostics": {
+    "parse_warnings": [],
+    "runtime_warnings": []
+  }
+}
